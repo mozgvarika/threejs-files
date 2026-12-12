@@ -83,13 +83,14 @@ fetch(url).then(async res=>{
   const pivot=new THREE.Group(); pivot.add(root); scene.add(pivot);
   const anims=json_anims(root);
   if(anims.length){mixer=new THREE.AnimationMixer(root); mixer.clipAction(anims[0]).play(); mixer.update(0)}
-  const box=new THREE.Box3().setFromObject(root), size=box.getSize(new THREE.Vector3()), ctr=box.getCenter(new THREE.Vector3());
+  root.updateMatrixWorld(true);
+  const box=new THREE.Box3().setFromObject(root,true), size=box.getSize(new THREE.Vector3()), ctr=box.getCenter(new THREE.Vector3());
   root.position.sub(ctr);
-  const r=Math.max(size.x,size.y,size.z);
-  window.__dbg={root,box,size,ctr,camera,controls,THREE};
+  const r=size.length()/2, dist=r/Math.sin(THREE.MathUtils.degToRad(camera.fov/2))*0.9;
   controls.target.set(0,0,0);
-  camera.position.set(r*1.1,r*0.55,r*1.6); camera.near=r/300; camera.far=r*50; camera.updateProjectionMatrix();
-  controls.minDistance=r*0.4; controls.maxDistance=r*6;
+  camera.position.copy(new THREE.Vector3(1.1,0.55,1.6).normalize().multiplyScalar(dist));
+  camera.near=r/300; camera.far=r*60; camera.updateProjectionMatrix();
+  controls.minDistance=r*0.5; controls.maxDistance=dist*3;
   home={p:camera.position.clone(),t:controls.target.clone()};
   const l=$('load'); l.style.opacity=0; setTimeout(()=>l.remove(),450);
 }).catch(err=>{$('err').textContent='The model could not be loaded: '+(err&&err.message||err)});
