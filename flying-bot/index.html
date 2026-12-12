@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A Slug with Wings and Numbers</title>
+<style>
+:root{--bg:#5c5c5e;--ink:#f1eff2;--mute:#cfcbd2;--acc:#e0409a;--chip:rgba(28,26,30,.55)}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(ellipse at 50% 40%,#707072 0%,var(--bg) 55%,#454547 100%);color:var(--ink);font:14px/1.5 Inconsolata,ui-monospace,Menlo,monospace;overflow:hidden}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+#stage canvas:active{cursor:grabbing}
+.hint{position:fixed;top:14px;left:16px;color:var(--mute);font-size:13px;pointer-events:none}
+.bar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;background:var(--chip);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);padding:6px;border-radius:999px;max-width:calc(100vw - 24px)}
+.bar button{font:inherit;min-height:40px;padding:0 16px;border-radius:999px;border:0;background:transparent;color:var(--ink);cursor:pointer}
+.bar button[aria-pressed=true]{background:var(--ink);color:#222}
+.bar button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.bar .sp{display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--mute)}
+.bar input{accent-color:var(--acc);width:100px}
+#load{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;transition:opacity .4s}
+#load div{width:min(240px,60vw)}
+#load span{display:block;font-size:13px;color:var(--mute);margin-bottom:8px}
+#load i{display:block;height:3px;background:rgba(255,255,255,.15);border-radius:3px;overflow:hidden}
+#load b{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#err{position:fixed;inset:auto 16px 80px;text-align:center;color:#ffb3b3}
+@media(max-width:560px){.bar .sp{display:none}.hint{display:none}}
+</style>
+</head>
+<body>
+<div id="stage" aria-label="3D view of the flying slug. Drag to orbit, scroll or pinch to zoom, right-drag to pan."></div>
+<div class="hint">Drag to orbit · scroll to zoom · right-drag to pan</div>
+<div id="load"><div><span id="lt">Loading…</span><i><b id="lb"></b></i></div></div>
+<div id="err" role="alert"></div>
+<div class="bar" role="toolbar" aria-label="Viewer controls">
+  <button id="play" aria-pressed="true">Flying</button>
+  <label class="sp" for="spd">Speed <input id="spd" type="range" min="0.25" max="2" step="0.05" value="1"></label>
+  <button id="spin" aria-pressed="true">Turntable</button>
+  <button id="reset">Reset view</button>
+</div>
+
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
+
+const $=id=>document.getElementById(id);
+const stage=$('stage');
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
+stage.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+const pmrem=new THREE.PMREMGenerator(renderer);
+scene.environment=pmrem.fromScene(new RoomEnvironment(),0.04).texture;
+const key=new THREE.DirectionalLight(0xffffff,1.4); key.position.set(-2,3,2);
+const rim=new THREE.DirectionalLight(0xffd6ee,1.0); rim.position.set(2,1,-3);
+scene.add(key,rim,new THREE.HemisphereLight(0xffffff,0x444444,0.4));
+
+const camera=new THREE.PerspectiveCamera(30,1,0.01,100);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.enableDamping=true; controls.dampingFactor=0.08;
+controls.autoRotate=true; controls.autoRotateSpeed=0.8;
+
+let mixer=null, home=null;
+const url='../testbot_v10.json';
+fetch(url).then(async res=>{
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  const total=+res.headers.get('content-length')||0, reader=res.body.getReader(); let got=0, chunks=[];
+  for(;;){const {done,value}=await reader.read(); if(done)break; chunks.push(value); got+=value.length;
+    $('lb').style.width=(total?got/total*100:Math.min(95,got/9000)).toFixed(0)+'%';}
+  return JSON.parse(new TextDecoder().decode(await new Blob(chunks).arrayBuffer()));
+}).then(json=>new THREE.ObjectLoader().parseAsync(json)).then(root=>{
+  root.traverse(o=>{
+    if(o.isLight) o.visible=false;
+    if(o.isMesh){o.frustumCulled=false; const m=o.material; if(m){m.envMapIntensity=0.8; if(m.map) m.map.colorSpace=THREE.SRGBColorSpace; m.needsUpdate=true}}
+  });
+  const pivot=new THREE.Group(); pivot.add(root); scene.add(pivot);
+  const anims=json_anims(root);
+  if(anims.length){mixer=new THREE.AnimationMixer(root); mixer.clipAction(anims[0]).play(); mixer.update(0)}
+  const box=new THREE.Box3().setFromObject(root), size=box.getSize(new THREE.Vector3()), ctr=box.getCenter(new THREE.Vector3());
+  root.position.sub(ctr);
+  const r=Math.max(size.x,size.y,size.z);
+  controls.target.set(0,0,0);
+  camera.position.set(r*1.1,r*0.55,r*1.6); camera.near=r/300; camera.far=r*50; camera.updateProjectionMatrix();
+  controls.minDistance=r*0.4; controls.maxDistance=r*6;
+  home={p:camera.position.clone(),t:controls.target.clone()};
+  const l=$('load'); l.style.opacity=0; setTimeout(()=>l.remove(),450);
+}).catch(err=>{$('err').textContent='The model could not be loaded: '+(err&&err.message||err)});
+
+function json_anims(root){ // ObjectLoader puts clips on the objects that own them
+  const out=[]; root.traverse(o=>{if(o.animations&&o.animations.length) out.push(...o.animations)}); return out;
+}
+
+function resize(){const w=stage.clientWidth,h=stage.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}
+new ResizeObserver(resize).observe(stage); resize();
+
+let playing=true, speed=1;
+const btn=$('play');
+btn.onclick=()=>{playing=!playing;btn.setAttribute('aria-pressed',playing);btn.textContent=playing?'Flying':'Paused'};
+$('spd').oninput=e=>{speed=+e.target.value};
+const spin=$('spin');
+spin.onclick=()=>{controls.autoRotate=!controls.autoRotate;spin.setAttribute('aria-pressed',controls.autoRotate)};
+$('reset').onclick=()=>{if(home){camera.position.copy(home.p);controls.target.copy(home.t)}};
+
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{const dt=clock.getDelta();if(mixer&&playing)mixer.update(dt*speed);controls.update();renderer.render(scene,camera)});
+</script>
+</body>
+</html>
